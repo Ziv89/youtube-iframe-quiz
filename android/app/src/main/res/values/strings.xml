@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">QuizTube</string>
+    <string name="title_activity_main">QuizTube</string>
+    <string name="package_name">com.zivshamir.quiztube</string>
+    <string name="custom_url_scheme">com.zivshamir.quiztube</string>
+</resources>

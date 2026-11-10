@@ -1,0 +1,8 @@
+{
+  "appId": "com.zivshamir.quiztube",
+  "appName": "QuizTube",
+  "webDir": "build",
+  "server": {
+    "androidScheme": "https"
+  }
+}
