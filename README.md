@@ -16,7 +16,21 @@ in `src/config.js`. Firebase is not otherwise integrated in the app yet.
 ## Questionnaire builder
 
 Open **Build** in the top navigation to create and preview a questionnaire.
-Questionnaire edits are saved in this browser's local storage. The question
+Questionnaire edits are saved in this browser's local storage. Each question
+can have an uploaded image (e.g. "What animal is this?"), shown above the
+answer in the preview and the quiz. Images are resized to at most 1024px JPEG
+in the browser and uploaded to Firebase Storage (`question-images/{uid}/`);
+the questionnaire stores only the download URL. Removing or replacing an image,
+or deleting its question, deletes the file from Storage.
+
+One-time Firebase setup for image uploads:
+1. Firebase Console > Authentication > Sign-in method: enable **Anonymous**.
+2. Firebase Console > Storage: create the default bucket if needed.
+3. Deploy `storage.rules` (repo root): `firebase deploy --only storage`, or
+   paste it into Storage > Rules.
+
+Without the Firebase settings in `.env`, images fall back to data URLs kept in
+local storage (shared ~5 MB browser limit). The question
 model includes an optional `audio` field reserved for future uploaded
 recordings (`mode: "upload"`) or text-to-speech configuration (`mode: "tts"`);
 audio authoring and playback are not part of this phase.
@@ -25,6 +39,14 @@ Create React App embeds `REACT_APP_*` values in the client bundle. Treat them as
 public configuration: never put service-account credentials or other private
 secrets in these variables, and restrict the YouTube API key in Google Cloud
 Console.
+
+## Android app
+
+- `npm run android` builds the web app, syncs it and opens Android Studio. Press Run there.
+- `npm run android:sync` does the same without opening Android Studio. Run it after
+  every change in `src/` or `.env`; Android Studio alone does not rebuild the web code.
+- Gradle must run on Java 21 (Settings > Build Tools > Gradle > Gradle JDK).
+  Java 25 does not work with this project's Gradle 8.14.
 
 ## Available Scripts
 

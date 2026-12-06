@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   createQuestion,
   createQuestionnaire,
@@ -7,6 +7,10 @@ import {
   loadQuestionnaire,
   saveQuestionnaire,
 } from '../services/questionnaireService';
+import { QuestionImage, QuestionImageEditor } from '../components/QuestionImage';
+import { deleteQuestionImage } from '../services/imageService';
+import SpeakButton from '../components/SpeakButton';
+import { questionSpeechText } from '../services/speechService';
 
 const choiceTypes = ['single_choice', 'multiple_choice', 'dropdown'];
 
@@ -16,8 +20,10 @@ function PreviewQuestion({ question, index }) {
       <legend>
         {question.title || `Question ${index + 1}`}
         {question.required && <span className="required-mark"> *</span>}
+        <SpeakButton text={questionSpeechText(question, index)} label={`Read question ${index + 1} aloud`} />
       </legend>
       {question.description && <p className="muted">{question.description}</p>}
+      <QuestionImage image={question.image} />
       {question.type === 'short_text' && (
         <input className="preview-input" placeholder="Your answer" aria-label="Your answer" />
       )}
@@ -71,6 +77,9 @@ export default function QuestionnairePage() {
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState(!loadResult.error);
   const [hasEdited, setHasEdited] = useState(false);
+  // Latest questionnaire for async callbacks (image uploads finish later).
+  const latest = useRef(questionnaire);
+  latest.current = questionnaire;
 
   useEffect(() => {
     if (loadResult.error && !hasEdited) {
@@ -83,7 +92,10 @@ export default function QuestionnairePage() {
       setSaveError('');
     } catch (error) {
       setSaved(false);
-      setSaveError('Changes could not be saved on this device. Check your browser storage settings.');
+      const full = error?.name === 'QuotaExceededError' || /quota/i.test(error?.message || '');
+      setSaveError(full
+        ? 'Storage is full – remove an image or use a smaller one to keep saving.'
+        : 'Changes could not be saved on this device. Check your browser storage settings.');
     }
   }, [questionnaire, loadResult.error, hasEdited]);
 
@@ -93,12 +105,32 @@ export default function QuestionnairePage() {
     setHasEdited(true);
   };
 
+  // Functional update: image uploads finish asynchronously and must not overwrite newer edits.
   const updateQuestion = (id, updates) => {
-    updateQuestionnaire({
-      questions: questionnaire.questions.map((question) => (
+    setQuestionnaire((current) => ({
+      ...current,
+      questions: current.questions.map((question) => (
         question.id === id ? { ...question, ...updates } : question
       )),
-    });
+    }));
+    setSaved(false);
+    setHasEdited(true);
+  };
+
+  /** Deletes an uploaded image from Storage unless another question still uses it (e.g. a duplicate). */
+  const releaseImage = (image, remainingQuestions) => {
+    if (!image?.storagePath) return;
+    if (remainingQuestions.some((q) => q.image?.storagePath === image.storagePath)) return;
+    deleteQuestionImage(image);
+  };
+
+  const changeQuestionImage = (id, image) => {
+    const questions = latest.current.questions;
+    const old = questions.find((q) => q.id === id)?.image;
+    updateQuestion(id, { image });
+    if (old?.storagePath && old.storagePath !== image?.storagePath) {
+      releaseImage(old, questions.filter((q) => q.id !== id));
+    }
   };
 
   const addQuestion = (type = 'short_text') => {
@@ -124,9 +156,10 @@ export default function QuestionnairePage() {
   };
 
   const deleteQuestion = (id) => {
-    updateQuestionnaire({
-      questions: questionnaire.questions.filter((question) => question.id !== id),
-    });
+    const removed = questionnaire.questions.find((question) => question.id === id);
+    const questions = questionnaire.questions.filter((question) => question.id !== id);
+    updateQuestionnaire({ questions });
+    releaseImage(removed?.image, questions);
   };
 
   return (
@@ -248,6 +281,9 @@ export default function QuestionnairePage() {
                         options: choiceTypes.includes(type)
                           ? (question.options.length ? question.options : ['Option 1', 'Option 2'])
                           : [],
+                        correctOptions: choiceTypes.includes(type)
+                          ? (type === 'multiple_choice' ? question.correctOptions : question.correctOptions.slice(0, 1))
+                          : [],
                       });
                     }}
                   >
@@ -274,12 +310,41 @@ export default function QuestionnairePage() {
                   placeholder="Add a little more context"
                 />
 
+                <QuestionImageEditor
+                  questionId={question.id}
+                  image={question.image}
+                  onChange={(image) => changeQuestionImage(question.id, image)}
+                />
+
                 {choiceTypes.includes(question.type) && (
                   <div className="choice-editor">
                     <span className="builder-label">Answer options</span>
+                    <p className="answer-key-hint">
+                      {question.type === 'multiple_choice' ? 'Tick every correct option.' : 'Select the correct option.'}
+                      {question.correctOptions.length === 0
+                        ? ' None marked, so any answer is accepted.'
+                        : (
+                          <button type="button" className="add-option" onClick={() => updateQuestion(question.id, { correctOptions: [] })}>
+                            Clear correct answer
+                          </button>
+                        )}
+                    </p>
                     {question.options.map((option, optionIndex) => (
                       <div className="choice-editor__row" key={optionIndex}>
-                        <span className={question.type === 'multiple_choice' ? 'choice-dot choice-dot--square' : 'choice-dot'} aria-hidden="true" />
+                        <input
+                          className="correct-toggle"
+                          type={question.type === 'multiple_choice' ? 'checkbox' : 'radio'}
+                          name={`correct-${question.id}`}
+                          aria-label={`Mark option ${optionIndex + 1} as correct`}
+                          checked={question.correctOptions.includes(optionIndex)}
+                          onChange={(event) => updateQuestion(question.id, {
+                            correctOptions: question.type === 'multiple_choice'
+                              ? (event.target.checked
+                                ? [...question.correctOptions, optionIndex]
+                                : question.correctOptions.filter((i) => i !== optionIndex))
+                              : [optionIndex],
+                          })}
+                        />
                         <input
                           aria-label={`Option ${optionIndex + 1}`}
                           value={option}
@@ -297,6 +362,10 @@ export default function QuestionnairePage() {
                           disabled={question.options.length <= 1}
                           onClick={() => updateQuestion(question.id, {
                             options: question.options.filter((_, i) => i !== optionIndex),
+                            // Options after the removed one move up by one.
+                            correctOptions: question.correctOptions
+                              .filter((i) => i !== optionIndex)
+                              .map((i) => (i > optionIndex ? i - 1 : i)),
                           })}
                         >×</button>
                       </div>
@@ -306,6 +375,23 @@ export default function QuestionnairePage() {
                       className="add-option"
                       onClick={() => updateQuestion(question.id, { options: [...question.options, `Option ${question.options.length + 1}`] })}
                     >+ Add option</button>
+                  </div>
+                )}
+
+                {question.type === 'short_text' && (
+                  <div className="answer-key">
+                    <label className="builder-label" htmlFor={`accepted-${question.id}`}>Correct answers <span>OPTIONAL</span></label>
+                    <textarea
+                      id={`accepted-${question.id}`}
+                      className="preview-input"
+                      rows={2}
+                      value={question.acceptedAnswers.join('\n')}
+                      onChange={(event) => updateQuestion(question.id, {
+                        acceptedAnswers: event.target.value ? event.target.value.split('\n') : [],
+                      })}
+                      placeholder="One accepted answer per line"
+                    />
+                    <p className="answer-key-hint">Capital letters and extra spaces are ignored. Leave empty to accept any answer.</p>
                   </div>
                 )}
 
@@ -349,8 +435,7 @@ export default function QuestionnairePage() {
         </section>
       )}
       <footer className="builder__footnote">
-        <span>Made for curious minds.</span>
-        <span>Audio support is on the roadmap</span>
+
       </footer>
     </main>
   );

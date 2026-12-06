@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { cleanQuestionImage } from './imageService';
 
 export const QUESTION_TYPES = {
   short_text: { label: 'Short answer', icon: 'Aa' },
@@ -15,6 +16,8 @@ export const TIME_LIMIT_OPTIONS = [0, 1, 2, 3, 5, 10, 15, 30];
 const STORAGE_KEY = 'quiztube.questionnaire.v1';
 
 /**
+ * `image` is an optional picture the question is about: { src: dataUrl, alt }.
+ *
  * Question audio is optional and intentionally has no editor yet.
  * Supported future values:
  * { mode: 'upload', url, mimeType, filename } or
@@ -30,6 +33,10 @@ export function createQuestion(type = 'short_text') {
     required: false,
     options: isChoice ? ['Option 1', 'Option 2'] : [],
     ratingScale: 5,
+    // Optional answer key: option indexes (choice types) or accepted texts (short answer).
+    correctOptions: [],
+    acceptedAnswers: [],
+    image: null,
     audio: null,
   };
 }
@@ -43,6 +50,12 @@ export function createQuestionnaire() {
     timeLimitMinutes: CONFIG.DEFAULT_QUIZ_MINUTES,
     updatedAt: new Date().toISOString(),
   };
+}
+
+function cleanCorrectOptions(question) {
+  if (!Array.isArray(question?.correctOptions) || !Array.isArray(question.options)) return [];
+  const valid = question.correctOptions.filter((i) => Number.isInteger(i) && i >= 0 && i < question.options.length);
+  return question.type === 'multiple_choice' ? valid : valid.slice(0, 1);
 }
 
 export function loadQuestionnaire() {
@@ -71,6 +84,11 @@ export function loadQuestionnaire() {
       required: Boolean(question?.required),
       options: Array.isArray(question?.options) ? question.options.filter((option) => typeof option === 'string') : [],
       ratingScale: [3, 5, 7, 10].includes(question?.ratingScale) ? question.ratingScale : 5,
+      correctOptions: cleanCorrectOptions(question),
+      acceptedAnswers: Array.isArray(question?.acceptedAnswers)
+        ? question.acceptedAnswers.filter((text) => typeof text === 'string')
+        : [],
+      image: cleanQuestionImage(question?.image),
       audio: question?.audio || null,
     })),
   };
@@ -88,4 +106,24 @@ export function isAnswered(answer) {
   if (Array.isArray(answer)) return answer.length > 0;
   if (typeof answer === 'string') return answer.trim() !== '';
   return answer !== undefined && answer !== null;
+}
+
+const normalizeText = (text) => text.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** True when the question has a correct answer defined on the Build page. */
+export function hasAnswerKey(question) {
+  if (question.type === 'short_text') return question.acceptedAnswers.some((text) => text.trim() !== '');
+  return ['single_choice', 'multiple_choice', 'dropdown'].includes(question.type) && question.correctOptions.length > 0;
+}
+
+/** Checks an answer. No key, or an optional question left blank, always passes. */
+export function isCorrect(question, answer) {
+  if (!hasAnswerKey(question)) return true;
+  if (!isAnswered(answer)) return !question.required;
+  if (question.type === 'short_text') {
+    return question.acceptedAnswers.some((text) => text.trim() !== '' && normalizeText(text) === normalizeText(answer));
+  }
+  const correct = new Set(question.correctOptions.map((i) => question.options[i]));
+  const picked = new Set(Array.isArray(answer) ? answer : [answer]);
+  return correct.size === picked.size && [...picked].every((option) => correct.has(option));
 }

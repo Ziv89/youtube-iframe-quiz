@@ -2,7 +2,14 @@
   "appId": "com.zivshamir.quiztube",
   "appName": "QuizTube",
   "webDir": "build",
+  "backgroundColor": "#0f1115",
   "server": {
     "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK"
+    }
   }
 }

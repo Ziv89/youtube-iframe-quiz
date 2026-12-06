@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { describeTrigger, useSession } from '../context/SessionContext';
 import QuestionField from '../components/QuestionField';
-import { createQuestionnaire, isAnswered, loadQuestionnaire } from '../services/questionnaireService';
+import { createQuestionnaire, isAnswered, isCorrect, loadQuestionnaire } from '../services/questionnaireService';
 import { trackQuizResult } from '../services/analytics';
 
 function loadSafe() {
@@ -19,7 +19,8 @@ function formatTime(ms) {
 }
 
 // Flow: the user's own Build-page questions, all on one screen, with a countdown.
-// Answering every required question unlocks the next videos. If time runs out
+// Answering every required question, and getting every question that has a correct
+// answer right, unlocks the next videos. Wrong answers can be fixed and resubmitted. If time runs out
 // first, a due quiz stays due and can be retried. It can also be started early.
 export default function QuizPage() {
   const navigate = useNavigate();
@@ -30,6 +31,7 @@ export default function QuizPage() {
   const startDeadline = () => (timeLimitMinutes ? Date.now() + timeLimitMinutes * 60000 : null);
 
   const [answers, setAnswers] = useState({});
+  const [wrongIds, setWrongIds] = useState([]); // marked on submit, cleared per question when changed
   const [deadline, setDeadline] = useState(startDeadline);
   const [now, setNow] = useState(Date.now);
   const [result, setResult] = useState(null); // null | 'passed' | 'failed'
@@ -41,8 +43,17 @@ export default function QuizPage() {
   const missing = questions.filter((q) => q.required && !isAnswered(answers[q.id])).length;
   const returnTo = location.state?.returnTo || '/';
 
+  const findWrong = () => questions.filter((q) => !isCorrect(q, answers[q.id])).map((q) => q.id);
+
+  const submit = () => {
+    if (missing > 0) return;
+    const wrong = findWrong();
+    setWrongIds(wrong);
+    if (wrong.length === 0) finish(false);
+  };
+
   const finish = (timedOut) => {
-    const passed = missing === 0;
+    const passed = missing === 0 && findWrong().length === 0;
     const answered = questions.filter((q) => isAnswered(answers[q.id])).length;
     completeQuiz(passed);
     trackQuizResult(passed, answered, questions.length, timedOut);
@@ -52,6 +63,7 @@ export default function QuizPage() {
   const retry = () => {
     setStartedEarly(true);
     setAnswers({});
+    setWrongIds([]);
     setResult(null);
     setDeadline(startDeadline());
     setNow(Date.now());
@@ -92,7 +104,7 @@ export default function QuizPage() {
           <p className="muted">
             {passed
               ? `Next quiz after ${describeTrigger(settings)}.`
-              : 'Some required questions were not answered in time. Try again.'}
+              : 'Some questions were not answered correctly in time. Try again.'}
           </p>
           {passed ? (
             <button className="btn" onClick={() => navigate(returnTo)}>Keep watching</button>
@@ -145,7 +157,7 @@ export default function QuizPage() {
         className="card quiz__form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (missing === 0) finish(false);
+          submit();
         }}
       >
         {description && <p className="muted">{description}</p>}
@@ -155,9 +167,18 @@ export default function QuizPage() {
             question={q}
             index={i}
             value={answers[q.id]}
-            onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v }))}
+            wrong={wrongIds.includes(q.id)}
+            onChange={(v) => {
+              setAnswers((a) => ({ ...a, [q.id]: v }));
+              setWrongIds((ids) => ids.filter((id) => id !== q.id));
+            }}
           />
         ))}
+        {wrongIds.length > 0 && (
+          <p className="error" role="alert">
+            {wrongIds.length === 1 ? '1 answer is' : `${wrongIds.length} answers are`} not correct. Fix and submit again.
+          </p>
+        )}
         <button type="submit" className="btn" disabled={missing > 0}>
           {missing > 0 ? `${missing} required left` : 'Submit'}
         </button>
